@@ -480,6 +480,41 @@
                     </div>
                   </div>
 
+                  {/* Швидкі посилання на кабінети */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 print:hidden">
+                    <a 
+                      href="https://ok.dtek-krem.com.ua/" 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      className="bg-white rounded-2xl shadow-sm p-4 border border-slate-200 hover:shadow-md hover:border-yellow-300 transition-all flex items-center gap-3 group"
+                    >
+                      <div className="bg-yellow-100 p-2.5 rounded-xl text-yellow-600 group-hover:scale-110 transition-transform">
+                        <i className="ph-fill ph-lightning" style={{fontSize: '20px'}}></i>
+                      </div>
+                      <div>
+                        <h3 className="font-semibold text-slate-900">Кабінет ДТЕК</h3>
+                        <p className="text-slate-500 text-[11px] mt-0.5">Електроенергія</p>
+                      </div>
+                      <i className="ph-bold ph-arrow-up-right ml-auto text-slate-300 group-hover:text-yellow-500 transition-colors" style={{fontSize: '16px'}}></i>
+                    </a>
+
+                    <a 
+                      href="https://my.gas.ua/login" 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      className="bg-white rounded-2xl shadow-sm p-4 border border-slate-200 hover:shadow-md hover:border-orange-300 transition-all flex items-center gap-3 group"
+                    >
+                      <div className="bg-orange-100 p-2.5 rounded-xl text-orange-600 group-hover:scale-110 transition-transform">
+                        <i className="ph-fill ph-fire" style={{fontSize: '20px'}}></i>
+                      </div>
+                      <div>
+                        <h3 className="font-semibold text-slate-900">Нафтогаз</h3>
+                        <p className="text-slate-500 text-[11px] mt-0.5">Газопостачання</p>
+                      </div>
+                      <i className="ph-bold ph-arrow-up-right ml-auto text-slate-300 group-hover:text-orange-500 transition-colors" style={{fontSize: '16px'}}></i>
+                    </a>
+                  </div>
+
                 </div>
               </div>
 
