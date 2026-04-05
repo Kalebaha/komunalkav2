@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Комунальні послуги</title>
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  <style>
+    @media print {
+      body { background-color: white !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-200">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    function App() {
+      const [isLoading, setIsLoading] = useState(false);
+      
+      // Жорстко задане посилання на вашу базу даних
+      const scriptUrl = 'https://script.google.com/macros/s/AKfycby48cSosqjUTgaONiMVlFsR8jCuadxMN-Dmcle-V56kAREuzTCBcT5NWv4plO9y1iTInA/exec';
+
+      // Оновлені тарифи
+      const [tariffs, setTariffs] = useState({
+        electricityDay: 4.32,
+        electricityNight: 2.16,
+        gas: 7.96,
+        gasDeliveryFixed: 146.32
+      });
+
+      const [history, setHistory] = useState([]);
+      const [recordDate, setRecordDate] = useState(new Date().toISOString().split('T')[0]);
+
+      // Оновлені показники
+      const [readings, setReadings] = useState({
+        electricityDay: { prev: '', curr: '' },
+        electricityNight: { prev: '', curr: '' },
+        gas: { prev: '', curr: '' }
+      });
+
+      // Завантаження даних при старті
+      useEffect(() => {
+        const fetchData = async () => {
+          setIsLoading(true);
+          try {
+            const response = await fetch(scriptUrl);
+            const data = await response.json();
+            
+            if (data && data.length > 0) {
+              const sortedData = data.sort((a, b) => new Date(b.date) - new Date(a.date));
+              setHistory(sortedData);
+              
+              const latest = sortedData[0].readings || {};
+              setReadings(prev => ({
+                electricityDay: { prev: latest.electricityDay || latest.electricity || '', curr: '' },
+                electricityNight: { prev: latest.electricityNight || '', curr: '' },
+                gas: { prev: latest.gas || '', curr: '' }
+              }));
+            } else {
+              setHistory([]);
+            }
+          } catch (error) {
+            console.error("Помилка завантаження з Google Sheets:", error);
+            alert("Помилка з'єднання з Google Таблицею.");
+          }
+          setIsLoading(false);
+        };
+
+        fetchData();
+      }, []);
+
+      const calculateService = (service) => {
+        const prev = parseFloat(readings[service].prev) || 0;
+        const curr = parseFloat(readings[service].curr) || 0;
+        const usage = Math.max(0, curr - prev);
+        const cost = usage * tariffs[service];
+        return { usage, cost };
+      };
+
+      const results = {
+        electricityDay: calculateService('electricityDay'),
+        electricityNight: calculateService('electricityNight'),
+        gas: calculateService('gas'),
+        gasDeliveryFixed: { cost: tariffs.gasDeliveryFixed }
+      };
+
+      const totalCost = results.electricityDay.cost + results.electricityNight.cost + results.gas.cost + results.gasDeliveryFixed.cost;
+
+      const handleTariffChange = (service, value) => {
+        setTariffs(prev => ({ ...prev, [service]: parseFloat(value) || 0 }));
+      };
+
+      const handleReadingChange = (service, field, value) => {
+        setReadings(prev => ({
+          ...prev,
+          [service]: { ...prev[service], [field]: value }
+        }));
+      };
+
+      const handleSave = async () => {
+        const newEntry = {
+          id: Date.now().toString(),
+          date: recordDate,
+          readings: {
+            electricityDay: readings.electricityDay.curr || readings.electricityDay.prev,
+            electricityNight: readings.electricityNight.curr || readings.electricityNight.prev,
+            gas: readings.gas.curr || readings.gas.prev,
+          },
+          usage: {
+            electricityDay: results.electricityDay.usage,
+            electricityNight: results.electricityNight.usage,
+            gas: results.gas.usage,
+          },
+          cost: {
+            electricityDay: results.electricityDay.cost,
+            electricityNight: results.electricityNight.cost,
+            gas: results.gas.cost,
+            gasDeliveryFixed: results.gasDeliveryFixed.cost,
+          },
+          totalCost: totalCost
+        };
+
+        setIsLoading(true);
+        try {
+          await fetch(scriptUrl, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'save', item: newEntry }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+          });
+          
+          const newHistoryList = [newEntry, ...history].sort((a, b) => new Date(b.date) - new Date(a.date));
+          setHistory(newHistoryList);
+          
+          const latest = newHistoryList[0].readings;
+          setReadings({
+            electricityDay: { prev: latest.electricityDay, curr: '' },
+            electricityNight: { prev: latest.electricityNight, curr: '' },
+            gas: { prev: latest.gas, curr: '' }
+          });
+        } catch (error) {
+          alert("Не вдалося зберегти показники в Google Таблицю.");
+        }
+        setIsLoading(false);
+      };
+
+      const handleDeleteHistory = async (id) => {
+        if (!confirm("Ви впевнені, що хочете видалити цей запис?")) return;
+        
+        setIsLoading(true);
+        try {
+          await fetch(scriptUrl, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'delete', id: id }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+          });
+          
+          const updatedHistory = history.filter(item => item.id !== id);
+          setHistory(updatedHistory);
+          
+          if (updatedHistory.length === 0) {
+            setReadings({
+              electricityDay: { prev: '', curr: '' },
+              electricityNight: { prev: '', curr: '' },
+              gas: { prev: '', curr: '' }
+            });
+          } else {
+            const latest = updatedHistory[0].readings;
+            setReadings(prev => ({
+              electricityDay: { prev: latest.electricityDay, curr: prev.electricityDay.curr },
+              electricityNight: { prev: latest.electricityNight, curr: prev.electricityNight.curr },
+              gas: { prev: latest.gas, curr: prev.gas.curr }
+            }));
+          }
+        } catch (error) {
+          alert("Не вдалося видалити запис.");
+        }
+        setIsLoading(false);
+      };
+
+      const handlePrint = () => window.print();
+
+      return (
+        <div>
+          {/* ================= ІНТЕРФЕЙС ДОДАТКУ (Сховано при друку) ================= */}
+          <div className="print:hidden min-h-screen text-[12px] text-slate-800 font-sans p-4 sm:p-8 flex flex-col items-center relative">
+            
+            {isLoading && (
+              <div className="fixed inset-0 bg-white/70 z-50 flex items-center justify-center backdrop-blur-sm">
+                <div className="bg-white p-4 rounded-2xl shadow-xl flex items-center space-x-3">
+                  <i className="ph-bold ph-spinner animate-spin text-blue-600" style={{fontSize: '24px'}}></i>
+                  <span className="font-semibold text-slate-700">Синхронізація з Google Таблицями...</span>
+                </div>
+              </div>
+            )}
+
+            <div className="w-full max-w-3xl space-y-6">
+              
+              <header className="bg-white rounded-2xl shadow-sm p-6 flex flex-col sm:flex-row justify-between items-center border border-slate-200">
+                <div className="flex items-center space-x-3 mb-4 sm:mb-0">
+                  <div className="bg-blue-100 p-3 rounded-xl text-blue-600">
+                    <i className="ph-fill ph-calculator" style={{fontSize: '24px'}}></i>
+                  </div>
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-tight">Комунальні послуги</h1>
+                    <p className="text-slate-500 mt-1 flex items-center gap-1">
+                      <i className="ph-fill ph-cloud-check text-green-500"></i> Хмарна синхронізація активна
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={handlePrint}
+                  className="flex items-center justify-center space-x-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg transition-colors font-medium w-full sm:w-auto"
+                >
+                  <i className="ph-bold ph-printer" style={{fontSize: '16px'}}></i>
+                  <span>Сформувати PDF</span>
+                </button>
+              </header>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                {/* Тарифи */}
+                <div className="lg:col-span-1 space-y-6">
+                  <div className="bg-white rounded-2xl shadow-sm p-6 border border-slate-200">
+                    <div className="flex items-center space-x-2 mb-6 border-b border-slate-100 pb-3">
+                      <i className="ph-fill ph-gear text-slate-400" style={{fontSize: '18px'}}></i>
+                      <h2 className="text-lg font-semibold">Тарифи (грн)</h2>
+                    </div>
+                    
+                    <div className="space-y-4">
+                      <div>
+                        <label className="flex items-center space-x-2 text-slate-600 mb-1.5 font-medium">
+                          <i className="ph-fill ph-sun text-yellow-500" style={{fontSize: '14px'}}></i>
+                          <span>Світло (День)</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={tariffs.electricityDay || ''}
+                          onChange={(e) => handleTariffChange('electricityDay', e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
+                        />
+                      </div>
+                      
+                      <div>
+                        <label className="flex items-center space-x-2 text-slate-600 mb-1.5 font-medium">
+                          <i className="ph-fill ph-moon text-indigo-500" style={{fontSize: '14px'}}></i>
+                          <span>Світло (Ніч)</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={tariffs.electricityNight || ''}
+                          onChange={(e) => handleTariffChange('electricityNight', e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="flex items-center space-x-2 text-slate-600 mb-1.5 font-medium">
+                          <i className="ph-fill ph-fire text-orange-500" style={{fontSize: '14px'}}></i>
+                          <span>Газ (за м³)</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={tariffs.gas || ''}
+                          onChange={(e) => handleTariffChange('gas', e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="flex items-center space-x-2 text-slate-600 mb-1.5 font-medium">
+                          <i className="ph-bold ph-truck text-teal-500" style={{fontSize: '14px'}}></i>
+                          <span>Доставка газу (фікс.)</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={tariffs.gasDeliveryFixed || ''}
+                          onChange={(e) => handleTariffChange('gasDeliveryFixed', e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Підсумок */}
+                  <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl shadow-md p-6 text-white border border-blue-500">
+                    <div className="flex items-center space-x-2 mb-4 opacity-80">
+                      <i className="ph-fill ph-receipt" style={{fontSize: '18px'}}></i>
+                      <h2 className="text-sm font-medium uppercase tracking-wider">Загальна сума</h2>
+                    </div>
+                    <div className="text-4xl font-bold mb-2">
+                      {totalCost.toFixed(2)} <span className="text-xl font-medium opacity-80">грн</span>
+                    </div>
+                    <div className="text-blue-100 mt-4 space-y-1">
+                      <div className="flex justify-between">
+                        <span>Світло (День):</span>
+                        <span className="font-semibold">{results.electricityDay.cost.toFixed(2)} грн</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Світло (Ніч):</span>
+                        <span className="font-semibold">{results.electricityNight.cost.toFixed(2)} грн</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Газ:</span>
+                        <span className="font-semibold">{results.gas.cost.toFixed(2)} грн</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Дост. газу:</span>
+                        <span className="font-semibold">{results.gasDeliveryFixed.cost.toFixed(2)} грн</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-5 mt-5 border-t border-blue-500/50 space-y-3">
+                      <div>
+                        <label className="flex items-center space-x-2 text-blue-100 mb-1.5 text-xs font-medium">
+                          <i className="ph-bold ph-calendar-blank" style={{fontSize: '14px'}}></i>
+                          <span>Дата фіксації:</span>
+                        </label>
+                        <input
+                          type="date"
+                          value={recordDate}
+                          onChange={(e) => setRecordDate(e.target.value)}
+                          className="w-full bg-blue-800/50 border border-blue-400/50 rounded-lg px-3 py-2 outline-none focus:border-white focus:ring-1 focus:ring-white transition-all text-white [&::-webkit-calendar-picker-indicator]:filter-[invert(1)]"
+                        />
+                      </div>
+                      <button
+                        onClick={handleSave}
+                        className="w-full flex items-center justify-center space-x-2 px-4 py-2.5 rounded-lg transition-colors font-bold shadow-sm bg-white text-blue-700 hover:bg-blue-50"
+                      >
+                        <i className="ph-bold ph-cloud-arrow-up" style={{fontSize: '16px'}}></i>
+                        <span>Зберегти показники</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Показники лічильників */}
+                <div className="lg:col-span-2 space-y-4">
+                  
+                  {/* Світло (День) */}
+                  <div className="bg-white rounded-2xl shadow-sm p-6 border border-slate-200">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 pb-3 border-b border-slate-100 gap-2">
+                      <div className="flex items-center space-x-3">
+                        <div className="bg-yellow-100 p-2 rounded-lg text-yellow-600">
+                          <i className="ph-fill ph-sun" style={{fontSize: '20px'}}></i>
+                        </div>
+                        <h2 className="text-lg font-semibold">Електроенергія (День)</h2>
+                      </div>
+                      <div className="text-left sm:text-right w-full sm:w-auto flex justify-between items-center sm:block">
+                        <div className="text-slate-500">До сплати:</div>
+                        <div className="text-lg font-bold text-slate-900">{results.electricityDay.cost.toFixed(2)} ₴</div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-slate-600 mb-1.5 font-medium">Попередні</label>
+                        <input
+                          type="number"
+                          value={readings.electricityDay.prev}
+                          onChange={(e) => handleReadingChange('electricityDay', 'prev', e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-yellow-500 focus:ring-1 focus:ring-yellow-500 transition-all"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-600 mb-1.5 font-medium">Поточні</label>
+                        <input
+                          type="number"
+                          value={readings.electricityDay.curr}
+                          onChange={(e) => handleReadingChange('electricityDay', 'curr', e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-yellow-500 focus:ring-1 focus:ring-yellow-500 transition-all"
+                        />
+                      </div>
+                      <div className="bg-slate-50 rounded-lg p-3 border border-slate-100 flex flex-col justify-center items-center mt-2 sm:mt-0">
+                        <div className="text-slate-500 mb-1">Спожито</div>
+                        <div className="text-base font-bold text-slate-800">
+                          {results.electricityDay.usage.toFixed(1)} <span className="text-slate-500 font-normal">кВт⋅год</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Світло (Ніч) */}
+                  <div className="bg-white rounded-2xl shadow-sm p-6 border border-slate-200">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 pb-3 border-b border-slate-100 gap-2">
+                      <div className="flex items-center space-x-3">
+                        <div className="bg-indigo-100 p-2 rounded-lg text-indigo-600">
+                          <i className="ph-fill ph-moon" style={{fontSize: '20px'}}></i>
+                        </div>
+                        <h2 className="text-lg font-semibold">Електроенергія (Ніч)</h2>
+                      </div>
+                      <div className="text-left sm:text-right w-full sm:w-auto flex justify-between items-center sm:block">
+                        <div className="text-slate-500">До сплати:</div>
+                        <div className="text-lg font-bold text-slate-900">{results.electricityNight.cost.toFixed(2)} ₴</div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-slate-600 mb-1.5 font-medium">Попередні</label>
+                        <input
+                          type="number"
+                          value={readings.electricityNight.prev}
+                          onChange={(e) => handleReadingChange('electricityNight', 'prev', e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-600 mb-1.5 font-medium">Поточні</label>
+                        <input
+                          type="number"
+                          value={readings.electricityNight.curr}
+                          onChange={(e) => handleReadingChange('electricityNight', 'curr', e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                        />
+                      </div>
+                      <div className="bg-slate-50 rounded-lg p-3 border border-slate-100 flex flex-col justify-center items-center mt-2 sm:mt-0">
+                        <div className="text-slate-500 mb-1">Спожито</div>
+                        <div className="text-base font-bold text-slate-800">
+                          {results.electricityNight.usage.toFixed(1)} <span className="text-slate-500 font-normal">кВт⋅год</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Газ */}
+                  <div className="bg-white rounded-2xl shadow-sm p-6 border border-slate-200">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 pb-3 border-b border-slate-100 gap-2">
+                      <div className="flex items-center space-x-3">
+                        <div className="bg-orange-100 p-2 rounded-lg text-orange-600">
+                          <i className="ph-fill ph-fire" style={{fontSize: '20px'}}></i>
+                        </div>
+                        <h2 className="text-lg font-semibold">Газопостачання</h2>
+                      </div>
+                      <div className="text-left sm:text-right w-full sm:w-auto flex justify-between items-center sm:block">
+                        <div className="text-slate-500">До сплати:</div>
+                        <div className="text-lg font-bold text-slate-900">{results.gas.cost.toFixed(2)} ₴</div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-slate-600 mb-1.5 font-medium">Попередні</label>
+                        <input
+                          type="number"
+                          value={readings.gas.prev}
+                          onChange={(e) => handleReadingChange('gas', 'prev', e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-all"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-600 mb-1.5 font-medium">Поточні</label>
+                        <input
+                          type="number"
+                          value={readings.gas.curr}
+                          onChange={(e) => handleReadingChange('gas', 'curr', e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-all"
+                        />
+                      </div>
+                      <div className="bg-slate-50 rounded-lg p-3 border border-slate-100 flex flex-col justify-center items-center mt-2 sm:mt-0">
+                        <div className="text-slate-500 mb-1">Спожито</div>
+                        <div className="text-base font-bold text-slate-800">
+                          {results.gas.usage.toFixed(1)} <span className="text-slate-500 font-normal">м³</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+
+              {/* Історія показників */}
+              {history.length > 0 && (
+                <div className="mt-8 bg-white rounded-2xl shadow-sm p-6 border border-slate-200">
+                  <div className="flex items-center space-x-3 mb-6 border-b border-slate-100 pb-3">
+                    <div className="bg-slate-100 p-2 rounded-lg text-slate-600">
+                      <i className="ph-bold ph-clock-counter-clockwise" style={{fontSize: '20px'}}></i>
+                    </div>
+                    <h2 className="text-lg font-semibold">Історія фіксацій (Хмарна)</h2>
+                  </div>
+                  
+                  <div className="overflow-x-auto hidden sm:block">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="text-slate-500 border-b border-slate-200">
+                          <th className="pb-3 font-medium px-2">Дата</th>
+                          <th className="pb-3 font-medium px-2">Світло (День)</th>
+                          <th className="pb-3 font-medium px-2">Світло (Ніч)</th>
+                          <th className="pb-3 font-medium px-2">Газ (м³)</th>
+                          <th className="pb-3 font-medium px-2">Доставка</th>
+                          <th className="pb-3 font-medium px-2 text-right">Сума (грн)</th>
+                          <th className="pb-3 font-medium px-2 text-center">Дія</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-slate-700">
+                        {history.map((item) => (
+                          <tr key={item.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
+                            <td className="py-3 px-2 whitespace-nowrap">{new Date(item.date).toLocaleDateString('uk-UA')}</td>
+                            <td className="py-3 px-2">
+                              <div className="font-medium">{item.readings.electricityDay || item.readings.electricity || 0}</div>
+                              <div className="text-[10px] text-slate-400">+{(item.usage && (item.usage.electricityDay || item.usage.electricity) || 0).toFixed(1)} спожито</div>
+                            </td>
+                            <td className="py-3 px-2">
+                              <div className="font-medium">{item.readings.electricityNight || 0}</div>
+                              <div className="text-[10px] text-slate-400">+{(item.usage && item.usage.electricityNight || 0).toFixed(1)} спожито</div>
+                            </td>
+                            <td className="py-3 px-2">
+                              <div className="font-medium">{item.readings.gas || 0}</div>
+                              <div className="text-[10px] text-slate-400">+{(item.usage && item.usage.gas || 0).toFixed(1)} спожито</div>
+                            </td>
+                            <td className="py-3 px-2 text-slate-500">Фіксована</td>
+                            <td className="py-3 px-2 text-right font-bold">{item.totalCost.toFixed(2)} ₴</td>
+                            <td className="py-3 px-2 text-center">
+                              <button 
+                                onClick={() => handleDeleteHistory(item.id)}
+                                className="text-red-400 hover:text-red-600 p-1.5 rounded-md hover:bg-red-50 transition-colors inline-flex"
+                                title="Видалити з бази"
+                              >
+                                <i className="ph-bold ph-trash" style={{fontSize: '16px'}}></i>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="space-y-4 sm:hidden">
+                    {history.map((item) => (
+                      <div key={item.id} className="bg-slate-50 rounded-xl p-4 border border-slate-200 shadow-sm flex flex-col gap-3 relative">
+                         <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+                           <span className="font-semibold text-slate-700">{new Date(item.date).toLocaleDateString('uk-UA')}</span>
+                           <span className="font-bold text-slate-900 text-sm">{item.totalCost.toFixed(2)} ₴</span>
+                         </div>
+                         <div className="grid grid-cols-2 gap-3 text-[11px] text-slate-600">
+                            <div><span className="text-yellow-500 font-bold">☀️ День:</span> {item.readings.electricityDay || item.readings.electricity || 0} <span className="text-slate-400 block">(+{(item.usage && (item.usage.electricityDay || item.usage.electricity) || 0).toFixed(1)})</span></div>
+                            <div><span className="text-indigo-500 font-bold">🌙 Ніч:</span> {item.readings.electricityNight || 0} <span className="text-slate-400 block">(+{(item.usage && item.usage.electricityNight || 0).toFixed(1)})</span></div>
+                            <div><span className="text-orange-500 font-bold">🔥 Газ:</span> {item.readings.gas || 0} <span className="text-slate-400 block">(+{(item.usage && item.usage.gas || 0).toFixed(1)})</span></div>
+                            <div><span className="text-teal-600 font-bold">🚚 Дост.:</span> Фіксована <span className="text-slate-400 block">{(item.cost && item.cost.gasDeliveryFixed || 0).toFixed(2)} грн</span></div>
+                         </div>
+                         <div className="flex justify-end pt-2 mt-1 border-t border-slate-100">
+                           <button onClick={() => handleDeleteHistory(item.id)} className="text-red-500 hover:text-red-700 flex items-center space-x-1 font-medium bg-red-50 px-2 py-1 rounded">
+                             <i className="ph-bold ph-trash" style={{fontSize: '14px'}}></i> <span>Видалити</span>
+                           </button>
+                         </div>
+                      </div>
+                    ))}
+                  </div>
+
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ================= МАКЕТ ДЛЯ ДРУКУ (PDF КВИТАНЦІЯ) ================= */}
+          <div className="hidden print:block w-full max-w-4xl mx-auto py-8 px-10 text-[12px] text-black font-sans bg-white">
+            <div className="text-center mb-8 border-b-2 border-black pb-4">
+              <h1 className="text-2xl font-bold uppercase mb-2">Квитанція на оплату комунальних послуг</h1>
+              <p className="text-sm">Дата фіксації: <b>{new Date(recordDate).toLocaleDateString('uk-UA')}</b></p>
+            </div>
+
+            <div className="mb-8">
+              <h2 className="text-lg font-bold border-b border-gray-400 mb-3 pb-1">Актуальні тарифи</h2>
+              <ul className="grid grid-cols-2 gap-y-3">
+                <li>Світло (День): <b>{tariffs.electricityDay} грн</b> за кВт⋅год</li>
+                <li>Світло (Ніч): <b>{tariffs.electricityNight} грн</b> за кВт⋅год</li>
+                <li>Газ: <b>{tariffs.gas} грн</b> за м³</li>
+                <li>Доставка газу: <b>{tariffs.gasDeliveryFixed} грн</b> (фіксована сума)</li>
+              </ul>
+            </div>
+
+            <div className="mb-8">
+              <h2 className="text-lg font-bold border-b border-gray-400 mb-3 pb-1">Показники та розрахунок</h2>
+              <table className="w-full text-left border-collapse border border-black">
+                <thead>
+                  <tr className="bg-gray-100">
+                    <th className="p-3 border border-black font-bold">Послуга</th>
+                    <th className="p-3 border border-black font-bold text-center">Попередні</th>
+                    <th className="p-3 border border-black font-bold text-center bg-gray-200">Поточні</th>
+                    <th className="p-3 border border-black font-bold text-center">Спожито</th>
+                    <th className="p-3 border border-black font-bold text-right">Сума (грн)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="p-3 border border-black">Електроенергія (День)</td>
+                    <td className="p-3 border border-black text-center">{readings.electricityDay.prev || '0'}</td>
+                    <td className="p-3 border border-black text-center font-bold text-[14px]">{readings.electricityDay.curr || readings.electricityDay.prev || '0'}</td>
+                    <td className="p-3 border border-black text-center">{results.electricityDay.usage.toFixed(1)}</td>
+                    <td className="p-3 border border-black text-right font-medium">{results.electricityDay.cost.toFixed(2)}</td>
+                  </tr>
+                  <tr>
+                    <td className="p-3 border border-black">Електроенергія (Ніч)</td>
+                    <td className="p-3 border border-black text-center">{readings.electricityNight.prev || '0'}</td>
+                    <td className="p-3 border border-black text-center font-bold text-[14px]">{readings.electricityNight.curr || readings.electricityNight.prev || '0'}</td>
+                    <td className="p-3 border border-black text-center">{results.electricityNight.usage.toFixed(1)}</td>
+                    <td className="p-3 border border-black text-right font-medium">{results.electricityNight.cost.toFixed(2)}</td>
+                  </tr>
+                  <tr>
+                    <td className="p-3 border border-black">Газопостачання</td>
+                    <td className="p-3 border border-black text-center">{readings.gas.prev || '0'}</td>
+                    <td className="p-3 border border-black text-center font-bold text-[14px]">{readings.gas.curr || readings.gas.prev || '0'}</td>
+                    <td className="p-3 border border-black text-center">{results.gas.usage.toFixed(1)}</td>
+                    <td className="p-3 border border-black text-right font-medium">{results.gas.cost.toFixed(2)}</td>
+                  </tr>
+                  <tr>
+                    <td className="p-3 border border-black">Доставка газу</td>
+                    <td className="p-3 border border-black text-center text-gray-500">—</td>
+                    <td className="p-3 border border-black text-center text-gray-500">—</td>
+                    <td className="p-3 border border-black text-center text-gray-500">—</td>
+                    <td className="p-3 border border-black text-right font-medium">{results.gasDeliveryFixed.cost.toFixed(2)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end mt-6">
+              <div className="text-xl font-bold p-3 border-4 border-black inline-block">
+                РАЗОМ ДО СПЛАТИ: {totalCost.toFixed(2)} грн
+              </div>
+            </div>
+
+            <div className="mt-16 flex justify-between text-[14px] items-end">
+              <div>
+                <p>Згенеровано автоматично</p>
+              </div>
+              <div className="border-t border-black pt-1 w-64 text-center">
+                Підпис платника
+              </div>
+            </div>
+          </div>
+
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
